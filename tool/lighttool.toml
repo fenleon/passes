@@ -1,8 +1,8 @@
 [tool]
 id = "com.fenleon.passes"
 label = "Passes"
-versionCode = 88
-versionName = "1.0.1"
+versionCode = 89
+versionName = "1.0.2"
 # The tool scans QR codes itself with the SDK's LightQrCodeScanner; the camera
 # permission is requested at runtime through the serverPackage's LightSdkService
 # (the SDK's scanner checks via the GetPermission RPC — it never checks
