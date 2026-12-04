@@ -1,4 +1,4 @@
-package com.lightphone.passes.screens
+package com.fenleon.passes.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -17,9 +17,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
-import com.lightphone.passes.Pass
-import com.lightphone.passes.PassesClient
-import com.lightphone.passes.PassRepository
+import com.fenleon.passes.Pass
+import com.fenleon.passes.PassesClient
+import com.fenleon.passes.PassRepository
 import com.thelightphone.sdk.InitialScreen
 import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.LightViewModel

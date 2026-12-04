@@ -1,4 +1,4 @@
-package com.lightphone.passes.screens
+package com.fenleon.passes.screens
 
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
@@ -42,11 +42,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
-import com.lightphone.passes.BarcodeCache
-import com.lightphone.passes.Code
-import com.lightphone.passes.Pass
-import com.lightphone.passes.PassesClient
-import com.lightphone.passes.PassRepository
+import com.fenleon.passes.BarcodeCache
+import com.fenleon.passes.Code
+import com.fenleon.passes.Pass
+import com.fenleon.passes.PassesClient
+import com.fenleon.passes.PassRepository
 import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity

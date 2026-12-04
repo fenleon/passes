@@ -1,4 +1,4 @@
-package com.lightphone.passes
+package com.fenleon.passes
 
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap

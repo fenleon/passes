@@ -1,4 +1,4 @@
-package com.lightphone.passes
+package com.fenleon.passes
 
 import com.thelightphone.sdk.shared.lightJson
 import java.io.File

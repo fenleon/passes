@@ -42,7 +42,7 @@ tools/build --dir passes :tool:assembleDebug
 
 APK (signed with the SDK dev keystore):
 
-- Tool: `tool/build/outputs/apk/debug/tool-debug.apk` — `com.lightphone.passes`
+- Tool: `tool/build/outputs/apk/debug/tool-debug.apk` — `com.fenleon.passes`
 
 Release builds (R8, ~14 MB):
 
@@ -56,8 +56,8 @@ tools/build --dir passes -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=768m"
 ```bash
 adb install -r tool/build/outputs/apk/debug/tool-debug.apk
 # the tool's camera permission is granted at install; on the emulator:
-adb shell pm grant com.lightphone.passes android.permission.CAMERA
-adb shell am start -n com.lightphone.passes/com.thelightphone.sdk.LightActivity
+adb shell pm grant com.fenleon.passes android.permission.CAMERA
+adb shell am start -n com.fenleon.passes/com.thelightphone.sdk.LightActivity
 ```
 
 The tool also appears in the LightOS toolbox. `lighttool.toml`'s

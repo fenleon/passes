@@ -1,4 +1,4 @@
-package com.lightphone.passes.screens
+package com.fenleon.passes.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -14,7 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import android.util.Base64
-import com.lightphone.passes.PassesClient
+import com.fenleon.passes.PassesClient
 import com.thelightphone.sdk.LightQrCodeScanner
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.SimpleLightScreen

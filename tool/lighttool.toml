@@ -1,5 +1,5 @@
 [tool]
-id = "com.lightphone.passes"
+id = "com.fenleon.passes"
 label = "Passes"
 versionCode = 88
 versionName = "1.0.1"

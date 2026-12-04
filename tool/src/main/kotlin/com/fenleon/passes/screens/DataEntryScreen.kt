@@ -1,4 +1,4 @@
-package com.lightphone.passes.screens
+package com.fenleon.passes.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -8,7 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
-import com.lightphone.passes.PassesClient
+import com.fenleon.passes.PassesClient
 import com.thelightphone.lp3Keyboard.ui.KeyboardOptions
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.SimpleLightScreen
@@ -80,7 +80,6 @@ class DataEntryScreen(
                 modifier = Modifier.background(LightThemeTokens.colors.background),
                 submitLabel = "SAVE",
                 singleLine = true,
-                initialCaps = true,
             )
         }
     }

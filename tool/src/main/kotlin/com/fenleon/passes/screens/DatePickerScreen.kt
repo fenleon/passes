@@ -1,4 +1,4 @@
-package com.lightphone.passes.screens
+package com.fenleon.passes.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -28,8 +28,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.lightphone.passes.formatStoredDate
-import com.lightphone.passes.parseStoredDate
+import com.fenleon.passes.formatStoredDate
+import com.fenleon.passes.parseStoredDate
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.SimpleLightScreen
 import com.thelightphone.sdk.ui.LightBarButton

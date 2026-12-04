@@ -1,4 +1,4 @@
-package com.lightphone.passes.screens
+package com.fenleon.passes.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box

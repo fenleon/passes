@@ -1,4 +1,4 @@
-package com.lightphone.passes
+package com.fenleon.passes
 
 import java.util.Base64
 import kotlin.test.Test

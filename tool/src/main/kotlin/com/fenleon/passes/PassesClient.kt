@@ -1,4 +1,4 @@
-package com.lightphone.passes
+package com.fenleon.passes
 
 /** A pass as stored: a name, shared details, and stacked codes. */
 typealias Pass = StoredPass

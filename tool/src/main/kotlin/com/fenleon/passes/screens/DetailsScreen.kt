@@ -1,4 +1,4 @@
-package com.lightphone.passes.screens
+package com.fenleon.passes.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -6,16 +6,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
-import com.lightphone.passes.PassesClient
-import com.lightphone.passes.Pass
+import com.fenleon.passes.PassesClient
+import com.fenleon.passes.Pass
 import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
@@ -115,26 +118,32 @@ class DetailsScreen(
                     .fillMaxSize()
                     .background(LightThemeTokens.colors.background),
             ) {
-                LightTopBar(
-                    leftButton = LightBarButton.LightIcon(
-                        icon = LightIcons.BACK,
-                        onClick = { goBack() },
-                        contentDescription = "Back to ${pass.name}",
-                    ),
-                    // The pass name in the title; tapping it still edits the
-                    // name (feedback 2026-09-21).
-                    center = LightTopBarCenter.Text(
-                        text = pass.name,
-                        onClick = { editField("name") },
-                    ),
-                    // EDIT opens the full edit form — the only way to fill a
-                    // field that is still empty (tapping values edits what is
-                    // visible).
-                    rightButton = LightBarButton.Text(
+                Box {
+                    LightTopBar(
+                        leftButton = LightBarButton.LightIcon(
+                            icon = LightIcons.BACK,
+                            onClick = { goBack() },
+                            contentDescription = "Back to ${pass.name}",
+                        ),
+                        // The pass name in the title; tapping it still edits the
+                        // name (feedback 2026-09-21).
+                        center = LightTopBarCenter.Text(
+                            text = pass.name,
+                            onClick = { editField("name") },
+                        ),
+                    )
+                    // EDIT mirrors the other tools' top-right text action
+                    // (tasks' TopBarTextButton): Button-sized, 1-unit extra
+                    // inset — the SDK top bar's own button is Fine-sized and
+                    // flush to the bar's padding.
+                    TopBarTextButton(
                         text = "EDIT",
                         onClick = { openEdit() },
-                    ),
-                )
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 1f.gridUnitsAsDp()),
+                    )
+                }
                 Box(modifier = Modifier.weight(1f)) {
                     LightScrollView {
                         FilledDetails(pass) { editField(it) }
@@ -309,5 +318,29 @@ private fun FilledDetails(pass: Pass, onEditField: (String) -> Unit) {
                 )
             }
         }
+    }
+}
+
+/** Top-bar text action (tasks' `TopBarTextButton`): Button-sized on a
+ *  3.5-unit-wide, bar-height tap target so it reads like the bottom-bar
+ *  actions and sits inset from the edge like the other tools. */
+@Composable
+private fun TopBarTextButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .height(3f.gridUnitsAsDp())
+            .widthIn(min = 3.5f.gridUnitsAsDp())
+            .lightClickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        LightText(
+            text = text,
+            variant = LightTextVariant.Button,
+            maxLines = 1,
+        )
     }
 }

@@ -1,4 +1,4 @@
-package com.lightphone.passes.screens
+package com.fenleon.passes.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -8,8 +8,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewModelScope
-import com.lightphone.passes.PassesClient
-import com.lightphone.passes.StoredSymbol
+import com.fenleon.passes.PassesClient
+import com.fenleon.passes.StoredSymbol
 import com.thelightphone.lp3Keyboard.ui.KeyboardOptions
 import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.LightViewModel
@@ -95,7 +95,6 @@ class NameScreen(
                 onBack = { goBack() },
                 modifier = Modifier.background(LightThemeTokens.colors.background),
                 submitLabel = "SAVE",
-                initialCaps = true,
                 singleLine = true,
             )
         }
