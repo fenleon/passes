@@ -25,8 +25,9 @@ object PassesClient {
         type: String,
         typed: Boolean = false,
         symbol: StoredSymbol? = null,
+        totp: Totp? = null,
     ): Pass? =
-        PassRepository.add(name, data, rawData, type, typed, symbol)
+        PassRepository.add(name, data, rawData, type, typed, symbol, totp)
 
     /** Stacks another code under an existing pass (the code fullscreen's "+"). */
     suspend fun addCode(
@@ -36,8 +37,9 @@ object PassesClient {
         type: String,
         typed: Boolean = false,
         symbol: StoredSymbol? = null,
+        totp: Totp? = null,
     ): Boolean {
-        PassRepository.addCode(passId, data, rawData, type, typed, symbol)
+        PassRepository.addCode(passId, data, rawData, type, typed, symbol, totp)
         return true
     }
 
@@ -61,9 +63,16 @@ object PassesClient {
         PassRepository.deleteCode(codeId)
     }
 
-    /** A code's barcode as PNG bytes (rendered in-process at [width] px). */
+    /** A code's barcode as PNG bytes (rendered in-process at [width] px). A
+     *  rotating (TOTP) code renders the payload for the current time step as
+     *  a QR — recomputed on every call. */
     suspend fun barcodePng(codeId: String, width: Int = 960): ByteArray? {
         val code = PassRepository.codeFor(codeId) ?: return null
+        val totp = code.totp
+        if (totp != null) {
+            val payload = totpCode(totp, System.currentTimeMillis() / 1000) ?: return null
+            return BarcodeRenderer.renderPng("qr", payload, null, width)
+        }
         return BarcodeRenderer.renderPng(code.type, code.data, code.rawData, width, code.symbol)
     }
 }

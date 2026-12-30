@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import android.util.Base64
 import com.fenleon.passes.PassesClient
+import com.fenleon.passes.parseOtpAuth
 import com.thelightphone.sdk.LightQrCodeScanner
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.SimpleLightScreen
@@ -53,15 +54,25 @@ class ScanScreen(
         LaunchedEffect(pendingScan) {
             val scan = pendingScan ?: return@LaunchedEffect
             val type = scannedTypeName(scan.format) ?: return@LaunchedEffect
-            val rawData = scan.rawBytes?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
+            // An otpauth:// enrollment QR is a rotating (TOTP) code: store its
+            // seed + parameters (rendered as a QR per time step) instead of
+            // the one-time payload the QR shows.
+            val otp = parseOtpAuth(scan.value)
+            val storedType = if (otp != null) "qr" else type
+            val rawData = if (otp != null) {
+                null
+            } else {
+                scan.rawBytes?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
+            }
             val target = addToPassId
             if (target != null) {
                 val ok = PassesClient.addCode(
                     passId = target,
                     data = scan.value,
                     rawData = rawData,
-                    type = type,
+                    type = storedType,
                     typed = false,
+                    totp = otp?.totp,
                 )
                 if (ok) goBack(addToPassId)
             } else {
@@ -71,8 +82,10 @@ class ScanScreen(
                             it,
                             scan.value,
                             rawData,
-                            type,
+                            storedType,
                             typed = false,
+                            initialName = otp?.label.orEmpty(),
+                            totp = otp?.totp,
                         )
                     },
                 ) { id -> if (id != null) goBack(id) }

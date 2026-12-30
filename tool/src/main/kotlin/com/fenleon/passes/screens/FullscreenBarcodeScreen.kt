@@ -30,7 +30,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
@@ -57,30 +56,16 @@ import com.thelightphone.sdk.ui.LightText
 import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.LightTheme
 import com.thelightphone.sdk.ui.LightThemeController
-import com.thelightphone.sdk.ui.LightThemeTokens
 import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /** Drag distance (px) that counts as a swipe between codes. */
 private const val SWIPE_THRESHOLD_PX = 60f
-
-/** Inverts the raster's colors (c → 255 − c): the black-on-white PNG renders
- *  white-on-black — the collapsed view's default. (Android's ColorMatrix
- *  runs in 0–255 space — the offset must be 255, not 1.) */
-private val INVERT_FILTER = ColorFilter.colorMatrix(
-    ColorMatrix(
-        floatArrayOf(
-            -1f, 0f, 0f, 0f, 255f,
-            0f, -1f, 0f, 0f, 255f,
-            0f, 0f, -1f, 0f, 255f,
-            0f, 0f, 0f, 1f, 0f,
-        ),
-    ),
-)
 
 /**
  * A pass's code full-screen — the pass's primary view, opened straight from the
@@ -97,13 +82,12 @@ private val INVERT_FILTER = ColorFilter.colorMatrix(
  * **small `+` the size of the dots sits under the column** (tapping it or
  * swiping up past the last code opens the scanner in add-to-pass mode; hidden
  * at the 10-code stack cap and in the expanded state). The bottom bar is
- * **VIEW DETAILS** (opens the details panel). The code renders **inverted by
- * default** — white modules on a black card (the black-on-white PNG run
- * through [INVERT_FILTER]) — and **tapping the code toggles the normal
- * black-on-white view**: the whole back panel turns white (the code renders
- * black-on-white), the dots invert (filled ⇄ hollow, black), the `+` hides
- * and the bars hide (their space stays reserved — the code never moves); tap
- * again to collapse (the black back arrow top-left also collapses).
+ * **VIEW DETAILS** (opens the details panel). The code renders
+ * **black-on-white on a white card** (inverted barcodes don't scan), with
+ * the top and bottom bars black, and **tapping the code toggles the expanded
+ * view**: the whole back panel turns white, the dots render black, the `+`
+ * hides and the bars hide (their space stays reserved — the code never
+ * moves); tap again to collapse (the black back arrow top-left also collapses).
  * Bitmaps come from the shared [BarcodeCache], so opening a code is instant.
  */
 class BarcodeViewModel(
@@ -167,18 +151,25 @@ class BarcodeViewModel(
 
     fun loadBarcode(widthPx: Int) {
         viewModelScope.launch {
+            val code = current
+            // A rotating (TOTP) code changes every period: never serve it from
+            // the id-keyed cache, and keep the previous bitmap on screen until
+            // the new one lands (no "Generating…" flash on each rotation).
+            val dynamic = code.totp != null
             // Cached bitmap (already rendered this session) → instant, no flash.
-            val cached = BarcodeCache.get(current.id)
+            val cached = if (dynamic) null else BarcodeCache.get(code.id)
             if (cached != null) {
                 barcode.value = cached
                 barcodeError.value = false
                 loading.value = false
                 return@launch
             }
-            barcode.value = null
+            if (!dynamic) {
+                barcode.value = null
+                loading.value = true
+            }
             barcodeError.value = false
-            loading.value = true
-            val png = PassesClient.barcodePng(current.id, widthPx)
+            val png = PassesClient.barcodePng(code.id, widthPx)
             val bitmap = png?.let {
                 BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap()
             }
@@ -186,7 +177,7 @@ class BarcodeViewModel(
             if (bitmap == null) {
                 barcodeError.value = true
             } else {
-                BarcodeCache.put(current.id, bitmap)
+                if (!dynamic) BarcodeCache.put(code.id, bitmap)
                 barcode.value = bitmap
             }
         }
@@ -223,6 +214,20 @@ class FullscreenBarcodeScreen(
         }
         LaunchedEffect(Unit) { viewModel.refresh(widthPx) }
 
+        // A rotating (TOTP) code re-renders at each period boundary; the
+        // timer restarts whenever the visible code changes.
+        val totp = pass.codes.getOrNull(index)?.totp
+        LaunchedEffect(index, totp) {
+            val t = totp ?: return@LaunchedEffect
+            val periodMs = t.period.coerceAtLeast(1) * 1000L
+            while (true) {
+                val now = System.currentTimeMillis()
+                // +250 ms so the re-render lands after the boundary tick.
+                delay(periodMs - now % periodMs + 250L)
+                viewModel.loadBarcode(widthPx)
+            }
+        }
+
         val codeCount = pass.codes.size
         // The `+` under the dots stacks another code; at the stack cap (10)
         // the pass accepts no more codes, so it hides (feedback 2026-08-24).
@@ -237,10 +242,9 @@ class FullscreenBarcodeScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    // Tapping the code inverts the whole back panel to white
-                    // (feedback 2026-09-21) — the code renders black-on-white
-                    // against it.
-                    .background(if (expanded) Color.White else LightThemeTokens.colors.background),
+                    // White panel behind the code; only the top and bottom
+                    // bars stay black (inverted codes don't scan).
+                    .background(Color.White),
             ) {
                 // Top bar: back in the top-left (dismisses to the home list —
                 // the old bottom-bar X is gone), the pass name as the title,
@@ -249,6 +253,7 @@ class FullscreenBarcodeScreen(
                 // + up/down swiping.
                 if (!expanded) {
                     LightTopBar(
+                        modifier = Modifier.background(Color.Black),
                         leftButton = LightBarButton.LightIcon(
                             icon = LightIcons.BACK,
                             onClick = { goBack() },
@@ -322,9 +327,8 @@ class FullscreenBarcodeScreen(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    // The code renders inverted by default — white modules
-                    // on a black card (the raw black-on-white raster through
-                    // [INVERT_FILTER]) — sized so the space around it is
+                    // The code renders black-on-white on a white card —
+                    // sized so the space around it is
                     // equidistant to the title, the bar, and the gutters (a
                     // screen-width square collides with the title). No
                     // padding inside the square: the raster carries its own
@@ -361,11 +365,9 @@ class FullscreenBarcodeScreen(
                     }
                     Box(
                         modifier = cardModifier
-                            // Collapsed (the default): the raster renders
-                            // inverted — white modules on a black card.
-                            // Expanded: the normal black-on-white raster
-                            // on white.
-                            .background(if (expanded) Color.White else Color.Black)
+                            // The card is always white: the raster renders
+                            // black-on-white (inverted codes don't scan).
+                            .background(Color.White)
                             .lightClickable(onClick = { expanded = !expanded }),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -374,21 +376,20 @@ class FullscreenBarcodeScreen(
                                 bitmap = bitmap,
                                 contentDescription = "Barcode for ${pass.name}",
                                 contentScale = ContentScale.Fit,
-                                colorFilter = if (expanded) null else INVERT_FILTER,
                                 modifier = Modifier.fillMaxSize(),
                             )
 
                             barcodeError -> LightText(
                                 text = "Unable to render this barcode.",
                                 variant = LightTextVariant.Copy,
-                                color = if (expanded) null else Color.White,
+                                color = Color.Black,
                                 modifier = Modifier.padding(24.dp),
                             )
 
                             else -> LightText(
                                 text = if (loading) "Generating…" else "",
                                 variant = LightTextVariant.Copy,
-                                color = if (expanded) null else Color.White,
+                                color = Color.Black,
                                 modifier = Modifier.padding(24.dp),
                             )
                         }
@@ -403,7 +404,6 @@ class FullscreenBarcodeScreen(
                     StackDots(
                         count = codeCount,
                         current = index,
-                        inverted = expanded,
                         showPlus = canAdd && !expanded,
                         onSelect = { viewModel.goTo(it, widthPx) },
                         onAdd = { openAddCode() },
@@ -419,7 +419,9 @@ class FullscreenBarcodeScreen(
                 // moved under the dots — feedback 2026-09-21).
                 if (!expanded) {
                     LightBottomBar(
-                        modifier = Modifier.navigationBarsPadding(),
+                        modifier = Modifier
+                            .background(Color.Black)
+                            .navigationBarsPadding(),
                         items = listOf(
                             LightBarButton.Text(
                                 text = "VIEW DETAILS",
@@ -498,13 +500,12 @@ class FullscreenBarcodeScreen(
 private fun StackDots(
     count: Int,
     current: Int,
-    inverted: Boolean,
     showPlus: Boolean,
     onSelect: (Int) -> Unit,
     onAdd: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val ink = if (inverted) Color.Black else LightThemeTokens.colors.content
+    val ink = Color.Black
     // Dots at the toolbox's exact size: the toolbox capture
     // (reference/lp3/screens/toolbox/home.xml) has 34 px dots / 80 px pitch
     // on the LP3's 1080 px screen; in-app 1 gu = screenWidthDp/27 = 40 px,

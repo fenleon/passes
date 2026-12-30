@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewModelScope
 import com.fenleon.passes.PassesClient
 import com.fenleon.passes.StoredSymbol
+import com.fenleon.passes.Totp
 import com.thelightphone.lp3Keyboard.ui.KeyboardOptions
 import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.LightViewModel
@@ -29,6 +30,7 @@ class NameViewModel(
     private val type: String,
     private val typed: Boolean,
     private val symbol: StoredSymbol? = null,
+    private val totp: Totp? = null,
 ) : LightViewModel<String>() {
 
     val saving = MutableStateFlow(false)
@@ -39,7 +41,7 @@ class NameViewModel(
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
             saving.value = true
-            val pass = PassesClient.addPass(trimmed, data, rawData, type, typed, symbol)
+            val pass = PassesClient.addPass(trimmed, data, rawData, type, typed, symbol, totp)
             saving.value = false
             // Pops with the new pass's id so the caller can open its panel.
             if (pass != null) screen.goBack(pass.id)
@@ -60,13 +62,15 @@ class NameScreen(
     private val type: String,
     private val typed: Boolean,
     private val symbol: StoredSymbol? = null,
+    private val initialName: String = "",
+    private val totp: Totp? = null,
 ) : LightScreen<String, NameViewModel>(sealedActivity) {
 
     override val viewModelClass: Class<NameViewModel>
         get() = NameViewModel::class.java
 
     override fun createViewModel(): NameViewModel =
-        NameViewModel(data, rawData, type, typed, symbol)
+        NameViewModel(data, rawData, type, typed, symbol, totp)
 
     @Composable
     override fun Content() {
@@ -84,7 +88,7 @@ class NameScreen(
                 ),
             )
         }
-        val textState = rememberTextFieldState("")
+        val textState = rememberTextFieldState(initialName)
 
         LightTheme(colors = themeColors) {
             LightTextInputEditor(

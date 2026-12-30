@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import com.fenleon.passes.PassesClient
+import com.fenleon.passes.parseOtpAuth
 import com.thelightphone.lp3Keyboard.ui.KeyboardOptions
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.SimpleLightScreen
@@ -62,16 +63,28 @@ class DataEntryScreen(
                 onSubmit = { result ->
                     val text = result.toString().trim()
                     if (text.isEmpty()) return@LightTextInputEditor
+                    // A typed otpauth:// URI becomes a rotating (TOTP) code.
+                    val otp = parseOtpAuth(text)
                     val target = addToPassId
                     if (target != null) {
                         scope.launch {
-                            val ok = PassesClient.addCode(target, text, null, "qr", typed = true)
+                            val ok = PassesClient.addCode(
+                                target, text, null, "qr", typed = true, totp = otp?.totp,
+                            )
                             if (ok) goBack(addToPassId)
                         }
                     } else {
                         navigateTo(
                             screenFactory = {
-                                NameScreen(it, text, null, "qr", typed = true)
+                                NameScreen(
+                                    it,
+                                    text,
+                                    null,
+                                    "qr",
+                                    typed = true,
+                                    initialName = otp?.label.orEmpty(),
+                                    totp = otp?.totp,
+                                )
                             },
                         ) { id -> if (id != null) goBack(id) }
                     }

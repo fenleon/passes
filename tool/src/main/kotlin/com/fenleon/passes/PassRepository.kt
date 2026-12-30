@@ -55,6 +55,9 @@ data class StoredCode(
     val typed: Boolean = false,
     /** The exact scanned symbol grid, when the code was captured by camera. */
     val symbol: StoredSymbol? = null,
+    /** Set for a rotating (TOTP) code: the payload is recomputed from this at
+     *  render time (`data` keeps the original otpauth:// URI). */
+    val totp: Totp? = null,
 )
 
 /**
@@ -182,11 +185,12 @@ object PassRepository {
         type: String,
         typed: Boolean,
         symbol: StoredSymbol? = null,
+        totp: Totp? = null,
     ): StoredPass {
         val pass = StoredPass(
             id = UUID.randomUUID().toString(),
             name = name,
-            codes = listOf(code(data, rawData, type, typed, symbol)),
+            codes = listOf(code(data, rawData, type, typed, symbol, totp)),
         )
         synchronized(this) {
             mutablePasses.value = (mutablePasses.value + pass).alphabetical()
@@ -203,6 +207,7 @@ object PassRepository {
         type: String,
         typed: Boolean,
         symbol: StoredSymbol? = null,
+        totp: Totp? = null,
     ) {
         synchronized(this) {
             mutablePasses.value = mutablePasses.value.map { pass ->
@@ -210,7 +215,7 @@ object PassRepository {
                     if (pass.codes.size >= MAX_STACK_SIZE) {
                         pass // stack is full — refuse to grow it
                     } else {
-                        pass.copy(codes = pass.codes + code(data, rawData, type, typed, symbol))
+                        pass.copy(codes = pass.codes + code(data, rawData, type, typed, symbol, totp))
                     }
                 } else {
                     pass
@@ -283,6 +288,7 @@ object PassRepository {
         type: String,
         typed: Boolean,
         symbol: StoredSymbol? = null,
+        totp: Totp? = null,
     ) = StoredCode(
         id = UUID.randomUUID().toString(),
         data = data,
@@ -290,6 +296,7 @@ object PassRepository {
         type = type,
         typed = typed,
         symbol = symbol,
+        totp = totp,
     )
 
     /** Passes are stored alphabetically by name (case-insensitive); the sort is
