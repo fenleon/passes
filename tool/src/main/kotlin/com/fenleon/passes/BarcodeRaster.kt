@@ -45,10 +45,10 @@ object BarcodeRaster {
     private const val MIN_TARGET_WIDTH_PX = 240
     private const val MAX_RENDER_PX = 2160
     // Encoder margins: QR renders with none, the compact matrices keep 2 and
-    // linear formats 10 so zxing's decode verification passes. The verified
-    // raster is then cropped to its content and re-padded with a UNIFORM
-    // 1-module quiet zone for display (feedback 2026-09-21: 0 doesn't scan —
-    // every code carries exactly one border module).
+    // linear formats 10 so zxing's decode verification passes. The raster is
+    // then cropped to its content and re-padded with the format's display
+    // quiet zone (see [quietZoneModules]) — the verification runs on the
+    // final bordered raster, the one the scanner actually sees.
     private const val QR_MARGIN_MODULES = 0
     private const val COMPACT_MATRIX_MARGIN_MODULES = 2
     private const val LINEAR_MARGIN_MODULES = 10
@@ -72,6 +72,17 @@ object BarcodeRaster {
 
     fun formatFor(type: String): BarcodeFormat? = FORMATS[type.lowercase()]
 
+    /** Display quiet zone in modules per side — (horizontal, vertical):
+     *  linear codes need 10 modules either side (a few modules is not a quiet
+     *  zone); QR 4 (ISO 18004); PDF417 2; Data Matrix 1 (its spec); Aztec 0
+     *  per spec, rendered with 1 to keep the white card border visible. */
+    private fun quietZoneModules(format: BarcodeFormat): Pair<Int, Int> = when {
+        format in LINEAR_ZXING_FORMATS -> 10 to 1
+        format == BarcodeFormat.QR_CODE -> 4 to 4
+        format == BarcodeFormat.PDF_417 -> 2 to 2
+        else -> 1 to 1
+    }
+
     /**
      * Rasterizes [data] (or the decoded [rawData] binary payload when present) at
      * [targetWidthPx]. Returns null when the type is unknown, the payload can't be
@@ -93,8 +104,8 @@ object BarcodeRaster {
 
     /**
      * Rasterizes a captured symbol (from the camera scanner) at [targetWidthPx]
-     * with a 1-module quiet zone on each side — the exact original symbol, not
-     * a re-encode. Returns null when the type is unknown, the symbol is
+     * with the format's quiet zone on each side — the exact original symbol,
+     * not a re-encode. Returns null when the type is unknown, the symbol is
      * malformed, or it can't fit at one pixel per module.
      */
     fun rasterFromSymbol(
@@ -109,33 +120,35 @@ object BarcodeRaster {
             return null
         }
         val width = targetWidthPx.coerceIn(MIN_TARGET_WIDTH_PX, MAX_RENDER_PX)
-        // One module of quiet zone each side (matches the airline renders and
-        // Binary Eye's share output).
-        val modulePx = width / (symbol.width + QUIET_ZONE_SIDE_COUNT)
+        val (qh, qv) = quietZoneModules(format)
+        val modulePx = width / (symbol.width + 2 * qh)
         if (modulePx < 1) return null
-        val renderWidth = (symbol.width + QUIET_ZONE_SIDE_COUNT) * modulePx
-        val renderHeight = when {
-            format in SQUARE_FORMATS -> renderWidth
+        val symbolW = symbol.width * modulePx
+        val symbolH = when {
+            format in SQUARE_FORMATS -> symbolW
             format == BarcodeFormat.DATA_MATRIX || format == BarcodeFormat.PDF_417 ->
-                (symbol.height + QUIET_ZONE_SIDE_COUNT) * modulePx
+                symbol.height * modulePx
             // 1D symbols are a single module row; stretch vertically like the
             // re-encode path.
-            else -> (renderWidth * 0.30f).toInt().coerceAtLeast(MIN_1D_HEIGHT_PX)
+            else -> (symbolW * 0.30f).toInt().coerceAtLeast(MIN_1D_HEIGHT_PX)
         }
+        val quietX = qh * modulePx
+        val quietY = qv * modulePx
+        val renderWidth = symbolW + 2 * quietX
+        val renderHeight = symbolH + 2 * quietY
         val stretchVertically = format !in SQUARE_FORMATS &&
             format != BarcodeFormat.DATA_MATRIX &&
             format != BarcodeFormat.PDF_417
         val pixels = IntArray(renderWidth * renderHeight) { index ->
-            val x = index % renderWidth
-            val y = index / renderWidth
-            val rawX = x / modulePx - 1 // minus the quiet-zone column
+            val x = index % renderWidth - quietX
+            val y = index / renderWidth - quietY
+            val rawX = x / modulePx
             val rawY = if (stretchVertically) {
-                y * symbol.height / renderHeight
+                y * symbol.height / symbolH
             } else {
-                y / modulePx - 1 // minus the quiet-zone row
+                y / modulePx
             }
-            val quiet = rawX < 0 || rawX >= symbol.width ||
-                (!stretchVertically && (rawY < 0 || rawY >= symbol.height))
+            val quiet = x < 0 || x >= symbolW || y < 0 || y >= symbolH
             if (quiet) {
                 WHITE_PIXEL
             } else {
@@ -148,8 +161,6 @@ object BarcodeRaster {
             }
         }
         return Raster(renderWidth, renderHeight, pixels)
-            .trimmedToContent()
-            .withQuietBorder(modulePx)
     }
 
     private fun renderRaster(format: BarcodeFormat, text: String, targetWidth: Int): Raster? {
@@ -190,10 +201,13 @@ object BarcodeRaster {
         }
 
         val pixels = renderPixels(matrix, width, height, format)
-        if (!verify(width, height, pixels, format, text, content)) return null
-        return Raster(width, height, pixels)
+        val (qh, qv) = quietZoneModules(format)
+        val raster = Raster(width, height, pixels)
             .trimmedToContent()
-            .withQuietBorder(modulePx)
+            .withQuietZone(qh * modulePx, qv * modulePx)
+        // Verify the final raster (quiet zone included) — the one shown.
+        if (!verify(raster.width, raster.height, raster.pixels, format, text, content)) return null
+        return raster
     }
 
     /** Encoder hints: per-format margins + charsets, QR error correction M. */
@@ -381,16 +395,16 @@ object BarcodeRaster {
         return Raster(newWidth, newHeight, out)
     }
 
-    /** Pads [modulePx] pixels of white on every side — the uniform one-module
-     *  quiet zone every rendered code shows (feedback 2026-09-21: a code with
-     *  no border doesn't scan; one module does). */
-    private fun Raster.withQuietBorder(modulePx: Int): Raster {
-        val m = modulePx.coerceAtLeast(1)
-        val newWidth = width + 2 * m
-        val newHeight = height + 2 * m
+    /** Pads white quiet zones — [horizontalPx] on the left and right,
+     *  [verticalPx] on the top and bottom. */
+    private fun Raster.withQuietZone(horizontalPx: Int, verticalPx: Int): Raster {
+        val h = horizontalPx.coerceAtLeast(1)
+        val v = verticalPx.coerceAtLeast(1)
+        val newWidth = width + 2 * h
+        val newHeight = height + 2 * v
         val out = IntArray(newWidth * newHeight) { WHITE_PIXEL }
         for (y in 0 until height) {
-            System.arraycopy(pixels, y * width, out, (y + m) * newWidth + m, width)
+            System.arraycopy(pixels, y * width, out, (y + v) * newWidth + h, width)
         }
         return Raster(newWidth, newHeight, out)
     }

@@ -24,7 +24,6 @@ import androidx.lifecycle.viewModelScope
 import com.fenleon.passes.Pass
 import com.fenleon.passes.PassesClient
 import com.thelightphone.lp3Keyboard.ui.KeyboardOptions
-import com.thelightphone.lp3Keyboard.ui.viewmodel.defaultEmojis
 import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
@@ -55,7 +54,8 @@ import kotlinx.coroutines.launch
  * position) — dismissing without saving is that back. The name, issuer, and
  * location fields edit on the LP3 keyboard in the **code-entry style** (larger,
  * vertically centered — same editor for all three; feedback 2026-08-24:
- * issuer/location match the name), Notes is multi-line Notes-style; SAVE is
+ * issuer/location match the name), Notes uses the Chats-composer input
+ * ([NotesEditorScreen]: embedded LP3 keyboard, small centered text); SAVE is
  * centered below the keyboard (feedback 2026-08-25 — was bottom-right); the
  * keyboard shows no mic anywhere and no emoji key except in the Notes field.
  * Date/End date open the calendar-style date picker, Start/End time the time
@@ -244,7 +244,7 @@ class EditScreen(
                             label = "Notes",
                             value = notes,
                             placeholder = "Add Notes",
-                            onClick = { tap(); editField("Edit Notes", viewModel.notes, singleLine = false, emojis = true) },
+                            onClick = { tap(); editNotes() },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 2f.gridUnitsAsDp(), vertical = 0.75f.gridUnitsAsDp()),
@@ -274,20 +274,33 @@ class EditScreen(
     /** Opens the LP3 keyboard editor for one field; the trimmed result (or "")
      *  replaces the field, an explicit back keeps the old value. [codeEntry]
      *  switches the field to the code-entry editor style (larger, vertically
-     *  centered input text); [emojis] adds the keyboard's emoji key (Notes only). */
+     *  centered input text). */
     private fun editField(
         title: String,
         field: MutableStateFlow<String>,
         singleLine: Boolean = true,
         codeEntry: Boolean = false,
-        emojis: Boolean = false,
     ) {
         val restoreOffset = scrollOffset()
         navigateTo(screenFactory = {
-            FieldEditorScreen(it, title, field.value, singleLine, codeEntry, emojis)
+            FieldEditorScreen(it, title, field.value, singleLine, codeEntry)
         }) { value ->
             if (value != null) {
                 field.value = value
+                pendingScroll.value = restoreOffset
+            }
+        }
+    }
+
+    /** Opens the Notes editor — the Chats-composer input (small centered text
+     *  over the embedded LP3 keyboard); back keeps the old value. */
+    private fun editNotes() {
+        val restoreOffset = scrollOffset()
+        navigateTo(screenFactory = {
+            NotesEditorScreen(it, viewModel.notes.value)
+        }) { value ->
+            if (value != null) {
+                viewModel.notes.value = value
                 pendingScroll.value = restoreOffset
             }
         }
@@ -379,14 +392,13 @@ private fun EditFieldRow(
 }
 
 /**
- * The LP3 keyboard editor for a single pass field. Name, issuer, and location
- * use the code-entry editor style (input text larger and vertically centered —
- * the same editor, feedback 2026-08-24); Notes uses the Notes-compose style
- * (small text bottom-anchored, growing upward). SAVE sits centered below the
- * keyboard (feedback 2026-08-25 — was bottom-right). The keyboard shows no mic
- * key anywhere and no emoji key except on the Notes field ([emojis] — Notes
- * keeps its return key too, giving new lines; the single-line fields submit on
- * return).
+ * The LP3 keyboard editor for a single pass field (name, issuer, location).
+ * Uses the code-entry editor style (input text larger and vertically centered
+ * — the same editor, feedback 2026-08-24); Notes has its own composer-style
+ * editor ([NotesEditorScreen]). SAVE sits centered below the keyboard
+ * (feedback 2026-08-25 — was bottom-right). The keyboard shows no mic and no
+ * emoji key; `displayReturn` is tied to `singleLine` (single-line fields
+ * submit on return, so the key is hidden rather than useless).
  * Result: the edited text (trimmed; "" clears the field).
  */
 class FieldEditorScreen(
@@ -395,7 +407,6 @@ class FieldEditorScreen(
     private val initial: String,
     private val singleLine: Boolean,
     private val codeEntry: Boolean,
-    private val emojis: Boolean,
 ) : SimpleLightScreen<String>(sealedActivity) {
 
     @Composable
@@ -408,7 +419,7 @@ class FieldEditorScreen(
         val keyboardOptionsFlow = remember {
             MutableStateFlow(
                 KeyboardOptions(
-                    emojis = if (emojis) defaultEmojis else emptyList(),
+                    emojis = emptyList(),
                     displayReturn = !singleLine,
                     displayVoice = false,
                     enableKeyAnimation = true,

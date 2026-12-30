@@ -168,19 +168,19 @@ class DetailsScreen(
         val pass = viewModel.pass.value
         when (field) {
             "name" -> navigateTo(screenFactory = {
-                FieldEditorScreen(it, "Edit Name", pass.name, singleLine = true, codeEntry = true, emojis = false)
+                FieldEditorScreen(it, "Edit Name", pass.name, singleLine = true, codeEntry = true)
             }) { value -> if (value != null) viewModel.saveField("name", value) }
 
             "issuer" -> navigateTo(screenFactory = {
-                FieldEditorScreen(it, "Edit Issuer", pass.issuer.orEmpty(), singleLine = true, codeEntry = true, emojis = false)
+                FieldEditorScreen(it, "Edit Issuer", pass.issuer.orEmpty(), singleLine = true, codeEntry = true)
             }) { value -> if (value != null) viewModel.saveField("issuer", value) }
 
             "location" -> navigateTo(screenFactory = {
-                FieldEditorScreen(it, "Edit Location", pass.location.orEmpty(), singleLine = true, codeEntry = true, emojis = false)
+                FieldEditorScreen(it, "Edit Location", pass.location.orEmpty(), singleLine = true, codeEntry = true)
             }) { value -> if (value != null) viewModel.saveField("location", value) }
 
             "notes" -> navigateTo(screenFactory = {
-                FieldEditorScreen(it, "Edit Notes", pass.notes.orEmpty(), singleLine = false, codeEntry = false, emojis = true)
+                NotesEditorScreen(it, pass.notes.orEmpty())
             }) { value -> if (value != null) viewModel.saveField("notes", value) }
 
             "date" -> navigateTo(screenFactory = {

@@ -4,6 +4,9 @@ import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,10 +32,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -56,6 +66,7 @@ import com.thelightphone.sdk.ui.LightText
 import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.LightTheme
 import com.thelightphone.sdk.ui.LightThemeController
+import com.thelightphone.sdk.ui.LightThemeTokens
 import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
@@ -66,6 +77,25 @@ import kotlinx.coroutines.launch
 
 /** Drag distance (px) that counts as a swipe between codes. */
 private const val SWIPE_THRESHOLD_PX = 60f
+
+/** Two-dimensional symbologies: rendered inverted (white on black) by default —
+ *  2D readers usually retry inverted. 1D codes stay black-on-white on a white
+ *  card (their hardware scanners rarely read inverted). */
+private val TWO_D_TYPES = setOf("qr", "aztec", "datamatrix", "pdf417")
+
+/** Inverts the raster's colors (c → 255 − c): the black-on-white PNG renders
+ *  white-on-black for the collapsed 2D view. (Android's ColorMatrix runs in
+ *  0–255 space — the offset must be 255, not 1.) */
+private val INVERT_FILTER = ColorFilter.colorMatrix(
+    ColorMatrix(
+        floatArrayOf(
+            -1f, 0f, 0f, 0f, 255f,
+            0f, -1f, 0f, 0f, 255f,
+            0f, 0f, -1f, 0f, 255f,
+            0f, 0f, 0f, 1f, 0f,
+        ),
+    ),
+)
 
 /**
  * A pass's code full-screen — the pass's primary view, opened straight from the
@@ -82,13 +112,20 @@ private const val SWIPE_THRESHOLD_PX = 60f
  * **small `+` the size of the dots sits under the column** (tapping it or
  * swiping up past the last code opens the scanner in add-to-pass mode; hidden
  * at the 10-code stack cap and in the expanded state). The bottom bar is
- * **VIEW DETAILS** (opens the details panel). The code renders
- * **black-on-white on a white card** (inverted barcodes don't scan), with
- * the top and bottom bars black, and **tapping the code toggles the expanded
- * view**: the whole back panel turns white, the dots render black, the `+`
- * hides and the bars hide (their space stays reserved — the code never
+ * **VIEW DETAILS** (opens the details panel). **2D codes render inverted by
+ * default** — white modules on a black card (the black-on-white PNG run
+ * through [INVERT_FILTER]) — while **1D codes stay black-on-white on a white
+ * card** (just the quiet-zone border; their scanners rarely read inverted).
+ * Everything sits on the dark background with black top and bottom bars, and
+ * **tapping the code toggles the expanded view**: the whole back panel turns
+ * white, the code renders normal black-on-white, the dots render black, the
+ * `+` hides and the bars hide (their space stays reserved — the code never
  * moves); tap again to collapse (the black back arrow top-left also collapses).
- * Bitmaps come from the shared [BarcodeCache], so opening a code is instant.
+ * The expanded fullscreen view supports **pinch zoom in and out (0.5× up to
+ * where the dark code reaches the dot column / bars — the quiet-zone border
+ * is ignored in the cap)**, reset when the code changes or the view
+ * collapses. Bitmaps come from the shared [BarcodeCache], so opening a code
+ * is instant.
  */
 class BarcodeViewModel(
     private val passId: String,
@@ -237,14 +274,30 @@ class FullscreenBarcodeScreen(
         // bar used to re-center the square lower) and the window brightness
         // pins to max while expanded (feedback 2026-09-10).
         var expanded by remember { mutableStateOf(false) }
+        // 2D codes render inverted (white on black) in the collapsed view;
+        // 1D codes stay black-on-white. The expanded view is always the
+        // normal black-on-white rendering on a white panel.
+        val twoD = pass.codes.getOrNull(index)?.type.orEmpty() in TWO_D_TYPES
+        val invertRaster = twoD && !expanded
+        // Pinch zoom (0.5×–4×, in and out) — only in the expanded fullscreen
+        // view, anywhere on the panel: a two-finger pinch scales the card
+        // around its centre; single-finger gestures stay with tap/swipe.
+        // Reset whenever the visible code changes or the view collapses.
+        var zoom by remember { mutableStateOf(1f) }
+        // Upper bound computed from the displayed layout: the card stops
+        // growing when it reaches the panel edge / the right-edge dot column
+        // (set inside the BoxWithConstraints scope below).
+        val maxZoomState = remember { mutableStateOf(4f) }
+        val canZoom = expanded
+        LaunchedEffect(index, expanded) { zoom = 1f }
 
         LightTheme(colors = themeColors) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    // White panel behind the code; only the top and bottom
-                    // bars stay black (inverted codes don't scan).
-                    .background(Color.White),
+                    // Dark background behind the code; the expanded (tap)
+                    // view is a white panel.
+                    .background(if (expanded) Color.White else LightThemeTokens.colors.background),
             ) {
                 // Top bar: back in the top-left (dismisses to the home list —
                 // the old bottom-bar X is gone), the pass name as the title,
@@ -296,6 +349,32 @@ class FullscreenBarcodeScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        // A zoomed card is clipped to the area between the bars.
+                        .clipToBounds()
+                        // Two-finger pinch zoom (in and out, up to the panel
+                        // bounds) anywhere in the panel — not only on the
+                        // card, so a small zoomed-out code is still easy to
+                        // pinch back up.
+                        // Consuming while two pointers are down makes the
+                        // vertical-drag code swipe cancel itself; taps and
+                        // single-finger swipes are untouched.
+                        .pointerInput(canZoom) {
+                            if (!canZoom) return@pointerInput
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                do {
+                                    val event = awaitPointerEvent()
+                                    if (event.changes.count { it.pressed } >= 2) {
+                                        val change = event.calculateZoom()
+                                        if (change != 1f) {
+                                            zoom = (zoom * change)
+                                                .coerceIn(0.5f, maxZoomState.value)
+                                        }
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                } while (event.changes.any { it.pressed })
+                            }
+                        }
                         // The square is shrunk to fit between the top bar and
                         // the bottom bar, leaving a 1-gu gap all around.
                         // Swiping up/down turns between stacked codes; the
@@ -353,45 +432,125 @@ class FullscreenBarcodeScreen(
                     // raster carries the uniform 1-module quiet zone, so the
                     // border stays while the card hugs.
                     val bitmap = barcode
-                    val cardModifier = if (bitmap != null) {
-                        val ratio = bitmap.width.toFloat() / bitmap.height.toFloat()
-                        if (ratio >= 1f) {
-                            Modifier.size(side, side / ratio)
+                    val ratio = bitmap?.let { it.width.toFloat() / it.height.toFloat() } ?: 1f
+                    val cardWidth = if (ratio >= 1f) side else side * ratio
+                    val cardHeight = if (ratio >= 1f) side / ratio else side
+                    val cardModifier = Modifier.size(cardWidth, cardHeight)
+                    // The dark symbol's extent as a fraction of the bitmap
+                    // (the white quiet-zone border excluded): zoom-in is
+                    // capped by where the code itself reaches the dot column /
+                    // bars — the quiet zone doesn't eat zoom headroom. Sampled
+                    // on a ~256-pixel grid, once per bitmap.
+                    val contentRatio: Pair<Float, Float> = remember(bitmap) {
+                        val bmp = bitmap?.asAndroidBitmap()
+                        if (bmp == null || bmp.width <= 0 || bmp.height <= 0) {
+                            1f to 1f
                         } else {
-                            Modifier.size(side * ratio, side)
+                            val w = bmp.width
+                            val h = bmp.height
+                            val pixels = IntArray(w * h)
+                            bmp.getPixels(pixels, 0, w, 0, 0, w, h)
+                            val step = (maxOf(w, h) / 256).coerceAtLeast(1)
+                            var minX = w
+                            var maxX = -1
+                            var minY = h
+                            var maxY = -1
+                            var y = 0
+                            while (y < h) {
+                                val row = y * w
+                                var x = 0
+                                while (x < w) {
+                                    val p = pixels[row + x]
+                                    val lum = (((p shr 16) and 0xFF) + ((p shr 8) and 0xFF) +
+                                        (p and 0xFF)) / 3
+                                    if (lum < 128) {
+                                        if (x < minX) minX = x
+                                        if (x > maxX) maxX = x
+                                        if (y < minY) minY = y
+                                        if (y > maxY) maxY = y
+                                    }
+                                    x += step
+                                }
+                                y += step
+                            }
+                            if (maxX >= minX && maxY >= minY) {
+                                ((maxX - minX + step).toFloat() / w) to
+                                    ((maxY - minY + step).toFloat() / h)
+                            } else {
+                                1f to 1f
+                            }
                         }
-                    } else {
-                        Modifier.size(side)
                     }
+                    // The zoomed card may grow across the panel but never past
+                    // the right-edge dot column (0.7-gu end padding + 2.24-gu
+                    // pitch = 2.94 gu; 3 gu clears it). The wrapper both
+                    // computes the max zoom (the code stops at the dot column
+                    // or the bars) and clips at that edge — at max zoom the
+                    // card's quiet-zone border can be clipped, the dark code
+                    // itself never is. It centres the card on the full panel,
+                    // so the 1× layout is unchanged.
+                    val dotsClearance = 3f.gridUnitsAsDp()
+                    val contentWidth = cardWidth * contentRatio.first
+                    val contentHeight = cardHeight * contentRatio.second
+                    val maxZoom = with(density) {
+                        val halfW = contentWidth.toPx() / 2f
+                        val halfH = contentHeight.toPx() / 2f
+                        if (halfW <= 0f || halfH <= 0f) {
+                            4f
+                        } else {
+                            minOf(
+                                (maxWidth.toPx() / 2f - dotsClearance.toPx()) / halfW,
+                                maxHeight.toPx() / 2f / halfH,
+                            ).coerceAtLeast(1f)
+                        }
+                    }
+                    SideEffect { maxZoomState.value = maxZoom }
                     Box(
-                        modifier = cardModifier
-                            // The card is always white: the raster renders
-                            // black-on-white (inverted codes don't scan).
-                            .background(Color.White)
-                            .lightClickable(onClick = { expanded = !expanded }),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawWithContent {
+                                clipRect(right = size.width - dotsClearance.toPx()) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
-                        when {
-                            bitmap != null -> Image(
-                                bitmap = bitmap,
-                                contentDescription = "Barcode for ${pass.name}",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                        Box(
+                            modifier = cardModifier
+                                // 2D collapsed: white modules on a black card
+                                // (inverted). 1D and expanded: normal
+                                // black-on-white on a white card.
+                                .graphicsLayer {
+                                    scaleX = zoom
+                                    scaleY = zoom
+                                }
+                                .background(if (invertRaster) Color.Black else Color.White)
+                                .lightClickable(onClick = { expanded = !expanded }),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            when {
+                                bitmap != null -> Image(
+                                    bitmap = bitmap,
+                                    contentDescription = "Barcode for ${pass.name}",
+                                    contentScale = ContentScale.Fit,
+                                    colorFilter = if (invertRaster) INVERT_FILTER else null,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
 
-                            barcodeError -> LightText(
-                                text = "Unable to render this barcode.",
-                                variant = LightTextVariant.Copy,
-                                color = Color.Black,
-                                modifier = Modifier.padding(24.dp),
-                            )
+                                barcodeError -> LightText(
+                                    text = "Unable to render this barcode.",
+                                    variant = LightTextVariant.Copy,
+                                    color = if (invertRaster) Color.White else Color.Black,
+                                    modifier = Modifier.padding(24.dp),
+                                )
 
-                            else -> LightText(
-                                text = if (loading) "Generating…" else "",
-                                variant = LightTextVariant.Copy,
-                                color = Color.Black,
-                                modifier = Modifier.padding(24.dp),
-                            )
+                                else -> LightText(
+                                    text = if (loading) "Generating…" else "",
+                                    variant = LightTextVariant.Copy,
+                                    color = if (invertRaster) Color.White else Color.Black,
+                                    modifier = Modifier.padding(24.dp),
+                                )
+                            }
                         }
                     }
                     // The stacked-code dots: right edge, vertically centered —
@@ -404,6 +563,7 @@ class FullscreenBarcodeScreen(
                     StackDots(
                         count = codeCount,
                         current = index,
+                        inverted = expanded,
                         showPlus = canAdd && !expanded,
                         onSelect = { viewModel.goTo(it, widthPx) },
                         onAdd = { openAddCode() },
@@ -500,12 +660,13 @@ class FullscreenBarcodeScreen(
 private fun StackDots(
     count: Int,
     current: Int,
+    inverted: Boolean,
     showPlus: Boolean,
     onSelect: (Int) -> Unit,
     onAdd: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val ink = Color.Black
+    val ink = if (inverted) Color.Black else LightThemeTokens.colors.content
     // Dots at the toolbox's exact size: the toolbox capture
     // (reference/lp3/screens/toolbox/home.xml) has 34 px dots / 80 px pitch
     // on the LP3's 1080 px screen; in-app 1 gu = screenWidthDp/27 = 40 px,

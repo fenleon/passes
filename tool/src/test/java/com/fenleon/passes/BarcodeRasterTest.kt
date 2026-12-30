@@ -120,8 +120,34 @@ class BarcodeRasterTest {
         val symbol = StoredSymbol(11, 1, byteArrayOf(0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0))
         val raster = BarcodeRaster.rasterFromSymbol("code128", symbol)
         assertNotNull(raster)
-        assertEquals((11 + 2) * (960 / (11 + 2)), raster.width) // content + 1-module border
+        // Content + the 10-module side quiet zones a 1D symbol needs.
+        val modulePx = 960 / (11 + 2 * 10)
+        assertEquals((11 + 2 * 10) * modulePx, raster.width)
         assertTrue(raster.height >= 180, "1D render must meet the minimum height")
+    }
+
+    @Test
+    fun linearRastersLeaveTenModuleSideQuietZones() {
+        val raster = assertNotNull(BarcodeRaster.raster("code128", "123456789", null, 960))
+        val y = raster.height / 2
+        val row = IntArray(raster.width) { x -> raster.pixels[y * raster.width + x] }
+        val black = 0xFF000000.toInt()
+        val runs = mutableListOf<Int>()
+        var run = 1
+        for (x in 1 until row.size) {
+            if (row[x] == row[x - 1]) run++ else {
+                runs += run
+                run = 1
+            }
+        }
+        runs += run
+        // The narrow module is the smallest bar/space run of the symbol itself
+        // (the first and last runs are the quiet zones).
+        val modulePx = runs.drop(1).dropLast(1).min()
+        val firstBlack = row.indexOf(black)
+        val lastBlack = row.indexOfLast { it == black }
+        assertTrue(firstBlack >= 10 * modulePx, "left quiet zone: $firstBlack < 10 × $modulePx")
+        assertTrue(row.size - 1 - lastBlack >= 10 * modulePx, "right quiet zone too narrow")
     }
 
     @Test
